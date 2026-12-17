@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Screen Mirroring</title>
+	<style>
+		/* Sizes are in vw: the design frame is 960 wide, so 1 design point = 0.104167vw (20px on a 1920 TV = 2 points). */
+		html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff; font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+		video, img, canvas, svg { display: block; }
+		[hidden] { display: none !important; }
+		.screen, .fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+		.screen { display: none; overflow: hidden; }
+		.cover { object-fit: cover; }
+		.contain { object-fit: contain; }
+		body[data-screen="idle"] #idle, body[data-screen="mirror"] #stream, body[data-screen="camera"] #stream,
+		body[data-screen="photo"] #still, body[data-screen="video"] #movie { display: block; }
+		/* The stream plays while hidden, so it is moved away rather than removed. */
+		body:not([data-screen="mirror"]):not([data-screen="camera"]) #stream { display: block; visibility: hidden; }
+		#backdrop { filter: blur(2vw) brightness(.45); transform: scale(1.1); }
+		/* The iPhone turned: the picture turns around the screen's centre; sideways it takes the swapped size. */
+		#mirror { transform: rotate(var(--turn, 0deg)); }
+		#mirror.sideways { left: 50%; top: 50%; width: 100vh; height: 100vw; transform: translate(-50%, -50%) rotate(var(--turn)); }
+		#photo-backdrop { filter: blur(3vw) brightness(.45); transform: scale(1.1); }
+
+		#idle { background: linear-gradient(#17223f, #070b16); }
+		#art { width: 100%; height: 100%; }
+		.bob { animation: bob 4s ease-in-out infinite; }
+		@keyframes bob { 50% { transform: translateY(-8px); } }
+		#dot { fill: #9aa3b2; }
+		body.connected #dot { fill: #16c47f; }
+
+		.osd { position: absolute; opacity: 0; transition: opacity .3s; }
+		.osd.visible { opacity: 1; }
+		#counter { left: 2.5vw; bottom: 2.5vw; min-width: 10vw; padding: .8vw 2vw; border-radius: 3vw; background: rgba(0, 0, 0, .65); font-size: 1.8vw; text-align: center; }
+		#progress { left: 0; right: 0; bottom: 0; padding: 5vw 4.2vw 2.5vw; background: linear-gradient(transparent, rgba(0, 0, 0, .75)); font-size: 1.8vw; }
+		#track { height: .6vw; border-radius: .3vw; background: rgba(255, 255, 255, .35); }
+		#played { position: relative; width: 0; height: 100%; border-radius: .3vw; background: #fff; }
+		#played::after { content: ""; position: absolute; right: -.75vw; top: -.45vw; width: 1.5vw; height: 1.5vw; border-radius: 50%; background: #fff; }
+		#times { display: flex; justify-content: space-between; margin-top: 1.2vw; }
+		#youtube, #youtube iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; }
+		#pause { left: 47.5%; top: 41%; width: 5vw; height: 6vw; }
+		#stats { position: fixed; left: 12px; top: 12px; margin: 0; padding: 6px 10px; border-radius: 6px; background: rgba(0, 0, 0, .7); font-size: 16px; }
+	</style>
+</head>
+<body data-screen="idle">
+	<!-- 09a: the mirrored screen or the camera; a portrait picture has itself, blurred, behind. -->
+	<div id="stream" class="screen">
+		<canvas id="backdrop" class="fill cover" width="48" height="96" hidden></canvas>
+		<video id="mirror" class="fill contain" autoplay muted playsinline></video>
+		<audio id="sound" autoplay></audio>
+	</div>
+
+	<!-- 09: waiting for something to show. -->
+	<div id="idle" class="screen">
+		<svg id="art" viewBox="0 0 960 540" text-anchor="middle">
+			<defs>
+				<radialGradient id="glow">
+					<stop offset="0" stop-color="#1677ff" stop-opacity=".35"/>
+					<stop offset="1" stop-color="#1677ff" stop-opacity="0"/>
+				</radialGradient>
+			</defs>
+			<circle cx="480" cy="240" r="200" fill="url(#glow)"/>
+			<g fill="#fff">
+				<rect x="441" y="151" width="78" height="158" rx="17" fill-opacity=".06" stroke="#fff" stroke-opacity=".5" stroke-width="2.5"/>
+				<rect x="466" y="158" width="28" height="7" rx="3.5" fill-opacity=".5"/>
+				<circle cx="480" cy="234" r="3"/>
+				<path d="M473 227a10 10 0 000 14M487 227a10 10 0 010 14M468 222a17 17 0 000 24M492 222a17 17 0 010 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+			</g>
+			<g fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+				<!-- screen mirroring -->
+				<g class="bob"><g transform="translate(330 196)"><rect width="48" height="48" rx="14" fill="#1677ff" stroke="none"/><path d="M15 29h-2a2 2 0 01-2-2V15a2 2 0 012-2h16a2 2 0 012 2v3"/><rect x="17" y="20" width="20" height="14" rx="2"/></g></g>
+				<!-- photos -->
+				<g class="bob" style="animation-delay:-.8s"><g transform="translate(362 112)"><rect width="48" height="48" rx="14" fill="#30c15a" stroke="none"/><path d="M15 29h-2a2 2 0 01-2-2V15a2 2 0 012-2h16a2 2 0 012 2v3"/><rect x="17" y="20" width="20" height="14" rx="2"/><path d="M18 33l6-6 4 4 3-3 5 5"/></g></g>
+				<!-- camera -->
+				<g class="bob" style="animation-delay:-1.6s"><g transform="translate(456 76)"><rect width="48" height="48" rx="14" fill="#a64df0" stroke="none"/><path d="M13 17h5l3-4h6l3 4h5a2 2 0 012 2v12a2 2 0 01-2 2H13a2 2 0 01-2-2V19a2 2 0 012-2z"/><circle cx="24" cy="25" r="5"/></g></g>
+				<!-- video -->
+				<g class="bob" style="animation-delay:-2.4s"><g transform="translate(550 112)"><rect width="48" height="48" rx="14" fill="#ff3b30" stroke="none"/><rect x="11" y="14" width="26" height="20" rx="4" fill="#fff"/><path d="M21 19l8 5-8 5z" fill="#ff3b30" stroke="none"/></g></g>
+				<!-- web -->
+				<g class="bob" style="animation-delay:-3.2s"><g transform="translate(582 196)"><rect width="48" height="48" rx="14" fill="#26c6f5" stroke="none"/><circle cx="24" cy="24" r="11"/><ellipse cx="24" cy="24" rx="5" ry="11"/><path d="M13 24h22"/></g></g>
+			</g>
+			<text id="title" x="480" y="381" fill="#fff" font-size="32" font-weight="700"></text>
+			<text id="subtitle" x="480" y="413" fill="#fff" fill-opacity=".75" font-size="19"></text>
+			<rect x="360" y="448" width="240" height="38" rx="19" fill="#fff" fill-opacity=".1"/>
+			<circle id="dot" cx="385" cy="467" r="4.5"/>
+			<text id="connection" x="490" y="473" fill="#fff" font-size="16" font-weight="600"></text>
+		</svg>
+	</div>
+
+	<!-- 09b: a photo; a portrait one has itself, blurred, behind. -->
+	<div id="still" class="screen">
+		<img id="photo-backdrop" class="fill cover" alt="">
+		<img id="photo" class="fill contain" alt="">
+		<div id="counter" class="osd"></div>
+	</div>
+
+	<!-- 09c: a video, with its progress for 3 seconds after a pause or a seek. -->
+	<div id="movie" class="screen">
+		<video id="clip" class="fill contain" playsinline></video>
+		<div id="youtube" hidden></div>
+		<svg id="pause" class="osd" viewBox="0 0 25 30" fill="#fff"><rect width="9" height="30" rx="2"/><rect x="16" width="9" height="30" rx="2"/></svg>
+		<div id="progress" class="osd">
+			<div id="track"><div id="played"></div></div>
+			<div id="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+		</div>
+	</div>
+
+	<pre id="stats" hidden></pre>
+	<script src="jmuxer.min.js"></script>
+	<script src="receiver-core.js"></script>
+	<script src="receiver.js"></script>
+</body>
+</html>
