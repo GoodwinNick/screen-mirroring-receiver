@@ -4,6 +4,7 @@
 
 	const core = window.ReceiverCore;
 	const MAX_LAG = 0.5;
+	const MAX_SOUND_QUEUE = 100;
 	const OSD_TIME = 3000;
 	const element = (id) => document.getElementById(id);
 	const mirror = element('mirror');
@@ -20,6 +21,8 @@
 	const sound = element('sound');
 	let muxer = null;
 	let soundMuxer = null;
+	let soundReady = false;
+	let soundQueue = [];
 	let soundErrorSent = false;
 	let soundPacketSeen = false;
 	let soundPlayLogged = false;
@@ -49,6 +52,8 @@
 		soundErrorSent = false;
 		soundPacketSeen = false;
 		soundPlayLogged = false;
+		soundReady = false;
+		soundQueue = [];
 		if (soundMuxer) {
 			soundMuxer.destroy();
 			soundMuxer = null;
@@ -59,17 +64,46 @@
 		sendBack({ type: 'log', text });
 	}
 
+	// The player makes its buffer when the first packet is fed, but only if its media source is already open, and that
+	// happens a moment after the player is made. Packets that come earlier wait here.
+	function startSound() {
+		const made = new JMuxer({
+			node: sound, mode: 'audio', flushingTime: 0, maxDelay: 500, debug: false,
+			onReady: () => {
+				if (soundMuxer === made) {
+					soundReady = true;
+					soundQueue.splice(0).forEach(feedSound);
+					log('sound: media source open');
+				}
+			}
+		});
+		soundMuxer = made;
+		soundReady = false;
+		soundQueue = [];
+		log('sound: muxer created');
+	}
+
+	function feedSound(data) {
+		soundMuxer.feed({ audio: data, duration: core.adtsDuration(data) });
+		keepLive(sound);
+	}
+
 	function onSound(data) {
 		if (!soundPacketSeen) {
 			soundPacketSeen = true;
 			log(`sound: first packet, ${data.length} bytes`);
 		}
 		if (!soundMuxer) {
-			soundMuxer = new JMuxer({ node: sound, mode: 'audio', flushingTime: 0, maxDelay: 500, debug: false });
-			log('sound: muxer created');
+			startSound();
 		}
-		soundMuxer.feed({ audio: data, duration: core.adtsDuration(data) });
-		keepLive(sound);
+		if (!soundReady) {
+			soundQueue.push(data);
+			if (soundQueue.length > MAX_SOUND_QUEUE) {
+				soundQueue.shift();
+			}
+			return;
+		}
+		feedSound(data);
 	}
 
 	// Turns the picture as the iPhone is turned; the backdrop follows the shown shape.
@@ -331,6 +365,10 @@
 				started.then(() => log('sound: play() resolved'), () => {});
 			}
 			started.catch((error) => {
+				// A new player taking the element over cuts the call short; the next packet calls again.
+				if (error && error.name === 'AbortError') {
+					return;
+				}
 				// Once for every start of the sound: the call comes with each of its packets.
 				if (player === sound && !soundErrorSent) {
 					soundErrorSent = true;
