@@ -21,6 +21,8 @@
 	let muxer = null;
 	let soundMuxer = null;
 	let soundErrorSent = false;
+	let soundPacketSeen = false;
+	let soundPlayLogged = false;
 	let lastTimestamp = null;
 	let shownMedia = null;
 	let shownPlayback = null;
@@ -45,15 +47,26 @@
 	// The sound has a player of its own: a pause in the sound (silence, the switch off) does not stop the picture.
 	function resetSound() {
 		soundErrorSent = false;
+		soundPacketSeen = false;
+		soundPlayLogged = false;
 		if (soundMuxer) {
 			soundMuxer.destroy();
 			soundMuxer = null;
 		}
 	}
 
+	function log(text) {
+		sendBack({ type: 'log', text });
+	}
+
 	function onSound(data) {
+		if (!soundPacketSeen) {
+			soundPacketSeen = true;
+			log(`sound: first packet, ${data.length} bytes`);
+		}
 		if (!soundMuxer) {
 			soundMuxer = new JMuxer({ node: sound, mode: 'audio', flushingTime: 0, maxDelay: 500, debug: false });
+			log('sound: muxer created');
 		}
 		soundMuxer.feed({ audio: data, duration: core.adtsDuration(data) });
 		keepLive(sound);
@@ -312,7 +325,12 @@
 			player.currentTime = buffered.end(buffered.length - 1) - 0.05;
 		}
 		if (player.paused) {
-			player.play().catch((error) => {
+			const started = player.play();
+			if (player === sound && !soundPlayLogged) {
+				soundPlayLogged = true;
+				started.then(() => log('sound: play() resolved'), () => {});
+			}
+			started.catch((error) => {
 				// Once for every start of the sound: the call comes with each of its packets.
 				if (player === sound && !soundErrorSent) {
 					soundErrorSent = true;
@@ -408,9 +426,22 @@
 	// The iPhone says so when the TV cannot play the video.
 	clip.addEventListener('error', () => {
 		if (clip.getAttribute('src')) {
+			log(`video error: code ${clip.error && clip.error.code}, ${clip.error && clip.error.message}, ${clip.getAttribute('src')}`);
 			sendBack({ type: 'error' });
 		}
 	});
+	['playing', 'waiting', 'stalled', 'error'].forEach((name) => {
+		sound.addEventListener(name, () => {
+			const failure = name === 'error' && sound.error ? ` code ${sound.error.code}, ${sound.error.message}` : '';
+			log(`sound: ${name}${failure}`);
+		});
+	});
+	// While the sound plays: how much of it is buffered and where playback is.
+	setInterval(() => {
+		if (!sound.paused && sound.buffered.length) {
+			log(`sound: buffered ${sound.buffered.end(sound.buffered.length - 1).toFixed(2)} s, at ${sound.currentTime.toFixed(2)} s`);
+		}
+	}, 2000);
 	// The phone's log tells whether the picture came whole.
 	photo.addEventListener('load', () => {
 		sendBack({ type: 'log', text: `photo loaded ${photo.naturalWidth}x${photo.naturalHeight}` });
