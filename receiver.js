@@ -20,6 +20,7 @@
 	const sound = element('sound');
 	let muxer = null;
 	let soundMuxer = null;
+	let soundErrorSent = false;
 	let lastTimestamp = null;
 	let shownMedia = null;
 	let shownPlayback = null;
@@ -43,6 +44,7 @@
 
 	// The sound has a player of its own: a pause in the sound (silence, the switch off) does not stop the picture.
 	function resetSound() {
+		soundErrorSent = false;
 		if (soundMuxer) {
 			soundMuxer.destroy();
 			soundMuxer = null;
@@ -310,7 +312,13 @@
 			player.currentTime = buffered.end(buffered.length - 1) - 0.05;
 		}
 		if (player.paused) {
-			player.play().catch(() => {});
+			player.play().catch((error) => {
+				// Once for every start of the sound: the call comes with each of its packets.
+				if (player === sound && !soundErrorSent) {
+					soundErrorSent = true;
+					sendBack({ type: 'log', text: `sound play() refused: ${error && error.name}: ${error && error.message}` });
+				}
+			});
 		}
 	}
 
@@ -401,6 +409,15 @@
 	clip.addEventListener('error', () => {
 		if (clip.getAttribute('src')) {
 			sendBack({ type: 'error' });
+		}
+	});
+	// The phone's log tells whether the picture came whole.
+	photo.addEventListener('load', () => {
+		sendBack({ type: 'log', text: `photo loaded ${photo.naturalWidth}x${photo.naturalHeight}` });
+	});
+	photo.addEventListener('error', () => {
+		if (photo.getAttribute('src')) {
+			sendBack({ type: 'log', text: `photo failed ${photo.getAttribute('src')}` });
 		}
 	});
 	clip.addEventListener('timeupdate', updateProgress);
